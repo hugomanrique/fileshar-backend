@@ -455,13 +455,28 @@ export const updateFile = async (req: Request, res: Response): Promise<void> => 
     }
 
     if (estado !== undefined && estado !== existingFile.status) {
+      const montajeExistente = existingFile.seRealizoMontaje ? (existingFile.valorMontaje || 0) : 0
+      const baseValorArchivo = existingFile.valorOriginal || existingFile.valor || 0
+      const valorImpresionExistente = Math.max(0, baseValorArchivo - montajeExistente)
+      const puntosCalculados = Math.max(0, Math.floor(valorImpresionExistente / 1000))
+
       // Si pasa a Error
       if (estado === 'Error') {
-        if ((existingFile.puntosOtorgados || 0) > 0 && existingFile.cliente) {
-          const client = await Client.findById(existingFile.cliente)
-          if (client) {
-            client.puntos = Math.max(0, (client.puntos || 0) - existingFile.puntosOtorgados)
-            await client.save()
+        const tienePlanRedimido =
+          Boolean(existingFile.planRedimido) || (existingFile.puntosRedimidos || 0) > 0
+
+        if (!existingFile.reposicion && !tienePlanRedimido && existingFile.cliente) {
+          const puntosADescontar =
+            (existingFile.puntosOtorgados || 0) > 0
+              ? existingFile.puntosOtorgados
+              : puntosCalculados
+
+          if (puntosADescontar > 0) {
+            const client = await Client.findById(existingFile.cliente)
+            if (client) {
+              client.puntos = Math.max(0, (client.puntos || 0) - puntosADescontar)
+              await client.save()
+            }
           }
           updateData.puntosOtorgados = 0
         }
@@ -499,17 +514,14 @@ export const updateFile = async (req: Request, res: Response): Promise<void> => 
           updateData.puntosOtorgados = 0
         } else {
           // Si sale de Error a un estado válido y no tenía plan redimido ni es reposición, volver a otorgar puntos solo sobre impresión (sin montaje)
-          const montajeExistente = existingFile.seRealizoMontaje ? (existingFile.valorMontaje || 0) : 0
-          const valorImpresionExistente = Math.max(0, (existingFile.valor || 0) - montajeExistente)
-          const puntosRecuperados = Math.max(0, Math.floor(valorImpresionExistente / 1000))
-          if (puntosRecuperados > 0 && existingFile.cliente) {
+          if (puntosCalculados > 0 && existingFile.cliente) {
             const client = await Client.findById(existingFile.cliente)
             if (client) {
-              client.puntos = (client.puntos || 0) + puntosRecuperados
+              client.puntos = (client.puntos || 0) + puntosCalculados
               await client.save()
             }
           }
-          updateData.puntosOtorgados = puntosRecuperados
+          updateData.puntosOtorgados = puntosCalculados
         }
       }
     }
