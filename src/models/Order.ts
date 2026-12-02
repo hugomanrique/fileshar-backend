@@ -38,6 +38,8 @@ export interface IOrder extends Document {
   fecha: Date
   status: string
   velocidad: 'Rápido' | 'Medio' | 'Lento'
+  bloqueado: boolean
+  fechaBloqueo?: Date
 }
 
 const productSchema = new Schema({
@@ -92,6 +94,8 @@ const orderSchema = new Schema(
       enum: ['Rápido', 'Medio', 'Lento'],
       default: 'Lento',
     },
+    bloqueado: { type: Boolean, default: false },
+    fechaBloqueo: { type: Date },
   },
   { timestamps: true }
 )

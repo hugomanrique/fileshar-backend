@@ -3,7 +3,18 @@ import busboy from 'busboy'
 import path from 'path'
 import fs from 'fs'
 import Client from '../models/Client'
-import Order from '../models/Order'
+import Order, { IOrder } from '../models/Order'
+
+const LOCKED_MESSAGE = 'El pedido está bloqueado y no admite cambios ni anotaciones.'
+
+// Responde 423 (Locked) si el pedido está bloqueado. Devuelve true si se rechazó.
+const rejectIfLocked = (order: IOrder, res: Response): boolean => {
+  if (order.bloqueado) {
+    res.status(423).json({ message: LOCKED_MESSAGE })
+    return true
+  }
+  return false
+}
 
 export const createOrder = async (req: Request, res: Response): Promise<void> => {
   const bb = busboy({
@@ -195,6 +206,8 @@ export const addOrderComment = async (req: Request, res: Response): Promise<void
       return
     }
 
+    if (rejectIfLocked(order, res)) return
+
     order.comentarios.push({
       texto,
       importancia: importancia || 'Verde',
@@ -224,6 +237,8 @@ export const updateProductTallas = async (req: Request, res: Response): Promise<
       res.status(404).json({ message: 'Order not found' })
       return
     }
+
+    if (rejectIfLocked(order, res)) return
 
     const product = order.productos.find((p) => p.id === productId)
     if (!product) {
@@ -276,6 +291,8 @@ export const updateProductPersonalizaciones = async (
       res.status(404).json({ message: 'Order not found' })
       return
     }
+
+    if (rejectIfLocked(order, res)) return
 
     const product = order.productos.find((p) => p.id === productId)
     if (!product) {
@@ -389,6 +406,12 @@ export const updateProductImage = async (req: Request, res: Response): Promise<v
         return
       }
 
+      if (order.bloqueado) {
+        fs.unlink(path.join('uploads/', filesData.filename), () => {})
+        res.status(423).json({ message: LOCKED_MESSAGE })
+        return
+      }
+
       const product = order.productos.find((p) => p.id === productId)
       if (!product) {
         res.status(404).json({ message: 'Product not found in order' })
@@ -441,6 +464,8 @@ export const updateOrderVelocidad = async (req: Request, res: Response): Promise
       return
     }
 
+    if (rejectIfLocked(order, res)) return
+
     const oldVelocidad = order.velocidad || 'Lento'
     if (oldVelocidad === velocidad) {
       res.status(200).json({ message: 'La velocidad es la misma', order })
@@ -464,5 +489,40 @@ export const updateOrderVelocidad = async (req: Request, res: Response): Promise
   } catch (error) {
     console.error('Error updating order velocidad:', error)
     res.status(500).json({ message: 'Server error updating order velocidad' })
+  }
+}
+
+export const lockOrder = async (req: Request, res: Response): Promise<void> => {
+  const { id } = req.params
+
+  try {
+    const order = await Order.findById(id)
+    if (!order) {
+      res.status(404).json({ message: 'Order not found' })
+      return
+    }
+
+    if (order.bloqueado) {
+      res.status(200).json({ message: 'El pedido ya estaba bloqueado', order })
+      return
+    }
+
+    const bogotaString = new Date().toLocaleString('en-US', { timeZone: 'America/Bogota' })
+    const dateBogota = new Date(bogotaString + ' UTC')
+
+    order.bloqueado = true
+    order.fechaBloqueo = dateBogota
+    order.comentarios.push({
+      texto: 'El pedido fue bloqueado. Ya no admite cambios ni anotaciones.',
+      importancia: 'Rojo',
+      fecha: dateBogota,
+    })
+
+    await order.save()
+
+    res.status(200).json({ message: 'Pedido bloqueado', order })
+  } catch (error) {
+    console.error('Error locking order:', error)
+    res.status(500).json({ message: 'Server error locking order' })
   }
 }
