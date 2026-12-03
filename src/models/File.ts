@@ -26,6 +26,9 @@ export interface IFile extends Document {
   descuentoFidelizacion?: number
   tuvoDescuento?: boolean
   valorOriginal?: number
+  facturaElectronica?: boolean
+  iva?: number
+  valorConIva?: number
 }
 
 const fileSchema: Schema = new Schema({
@@ -53,6 +56,9 @@ const fileSchema: Schema = new Schema({
   descuentoFidelizacion: { type: Number, default: 0 },
   tuvoDescuento: { type: Boolean, default: false },
   valorOriginal: { type: Number },
+  facturaElectronica: { type: Boolean, default: false },
+  iva: { type: Number, default: 0 },
+  valorConIva: { type: Number },
 })
 
 export default mongoose.model<IFile>('File', fileSchema)

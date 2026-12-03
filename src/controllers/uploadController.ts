@@ -27,6 +27,7 @@ interface UploadBody {
   valor?: number
   valorOriginal?: number | string
   loyaltyPlanId?: string
+  facturaElectronica?: boolean | string
 }
 
 const calculatePriceDTFTEXTIL = (meters: number, copies: number): number => {
@@ -148,6 +149,7 @@ export const handleUpload = async (req: Request, res: Response): Promise<void> =
         valor,
         valorOriginal,
         loyaltyPlanId,
+        facturaElectronica,
       } = fields as UploadBody
 
       // Parse centimetros (actually meters now) safely
@@ -296,6 +298,11 @@ export const handleUpload = async (req: Request, res: Response): Promise<void> =
         }
       }
 
+      // Factura electrónica: IVA 19% sobre el valor total (valor queda sin IVA)
+      const conFactura = facturaElectronica === 'true' || facturaElectronica === true
+      const iva = conFactura ? Math.round(total * 0.19) : 0
+      const valorConIva = total + iva
+
       // 2. Create File Record
       const newFile = new File({
         nombre: fileData.originalname, // Using filename as File Name
@@ -309,6 +316,9 @@ export const handleUpload = async (req: Request, res: Response): Promise<void> =
         metros: parsedMeters,
         valor: total,
         valorOriginal: rawOriginalTotal,
+        facturaElectronica: conFactura,
+        iva: iva,
+        valorConIva: valorConIva,
         reposicion: isReposicion,
         seRealizoMontaje: isMontaje,
         valorMontaje: parsedValorMontaje,
