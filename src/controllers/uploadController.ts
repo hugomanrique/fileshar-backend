@@ -7,6 +7,7 @@ import busboy from 'busboy'
 import path from 'path'
 import fs from 'fs'
 import { getIO } from '../socket/socket'
+import { getUploadFilePath, getUploadRelativePath, UploadFolder } from '../config/uploads'
 
 interface UploadBody {
   cliente: string
@@ -78,9 +79,15 @@ const calculatePricePlotter = (meters: number, copies: number): number => {
   return meters * 15000 * copies
 }
 
+const isLaserMachine = (maquina: string = ''): boolean => {
+  return maquina.toUpperCase().includes('LASER')
+}
+
 const calculatePrice = (meters: number, maquina: string = '', copies: number): number => {
   const machineUpper = maquina.toUpperCase()
-  if (machineUpper.includes('UV')) {
+  if (machineUpper.includes('LASER')) {
+    return 0
+  } else if (machineUpper.includes('UV')) {
     return calculatePriceDTFUV(meters, copies)
   } else if (machineUpper.includes('PLOTTER')) {
     return calculatePricePlotter(meters, copies)
@@ -99,20 +106,33 @@ export const handleUpload = async (req: Request, res: Response): Promise<void> =
   })
   const fields: any = {}
   let fileData: any = null
+  let fileWritePromise: Promise<void> | null = null
 
   bb.on('file', (name, file, info) => {
     const { filename, mimeType } = info
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9)
     const saveName = name + '-' + uniqueSuffix + path.extname(filename)
-    const saveTo = path.join('uploads/', saveName)
+    const targetFolder: UploadFolder = isLaserMachine(fields.maquina) ? 'laser' : 'files'
+    const saveTo = getUploadFilePath(targetFolder, saveName)
+    const relativePath = getUploadRelativePath(targetFolder, saveName)
 
     fileData = {
       originalname: filename,
       filename: saveName,
+      ubicacion: relativePath,
+      fullPath: saveTo,
+      folder: targetFolder,
       size: 0,
     }
 
     const writeStream = fs.createWriteStream(saveTo)
+    fileWritePromise = new Promise<void>((resolve, reject) => {
+      writeStream.on('finish', resolve)
+      writeStream.on('error', (err) => {
+        console.error('Error writing uploaded file:', err)
+        reject(err)
+      })
+    })
     file.pipe(writeStream)
 
     file.on('data', (data) => {
@@ -131,6 +151,10 @@ export const handleUpload = async (req: Request, res: Response): Promise<void> =
     }
 
     try {
+      if (fileWritePromise) {
+        await fileWritePromise
+      }
+
       const {
         cliente,
         clienteId,
@@ -152,8 +176,20 @@ export const handleUpload = async (req: Request, res: Response): Promise<void> =
         facturaElectronica,
       } = fields as UploadBody
 
+      const isLaser = isLaserMachine(maquina)
+
+      // Si el campo maquina llegó después del archivo, mover el archivo a la carpeta laser
+      if (isLaser && fileData.folder !== 'laser') {
+        const laserFullPath = getUploadFilePath('laser', fileData.filename)
+        const laserRelativePath = getUploadRelativePath('laser', fileData.filename)
+        await fs.promises.rename(fileData.fullPath, laserFullPath)
+        fileData.fullPath = laserFullPath
+        fileData.ubicacion = laserRelativePath
+        fileData.folder = 'laser'
+      }
+
       // Parse centimetros (actually meters now) safely
-      const parsedMeters = metros ? parseFloat(metros.toString()) : 0
+      const parsedMeters = isLaser ? 0 : metros ? parseFloat(metros.toString()) : 0
 
       // 1. Find or Create Client
       const sanitizedTelefono = telefono != null ? String(telefono).replace(/\s+/g, '') : undefined
@@ -199,24 +235,27 @@ export const handleUpload = async (req: Request, res: Response): Promise<void> =
       const dateBogota = new Date(bogotaString + ' UTC')
       // console.log('Stored Date (Bogota as UTC):', dateBogota);
 
-      const isMontaje =
-        seRealizoMontaje === 'true' ||
-        seRealizoMontaje === true ||
-        montaje === 'true' ||
-        montaje === true
+      const isMontaje = isLaser
+        ? false
+        : seRealizoMontaje === 'true' ||
+          seRealizoMontaje === true ||
+          montaje === 'true' ||
+          montaje === true
       const parsedValorMontaje = isMontaje
         ? parseFloat(String(valorMontaje || 0)) || 0
         : 0
 
-      const baseCalculated =
-        parsedMeters > 0
+      const baseCalculated = isLaser
+        ? 0
+        : parsedMeters > 0
           ? (basePrice || 0) > 0
             ? Number(basePrice) * parsedMeters * Number(copias)
             : calculatePrice(parsedMeters, maquina, Number(copias))
           : 0
 
-      const rawOriginalTotal =
-        valorOriginal != null && !isNaN(Number(valorOriginal)) && Number(valorOriginal) > 0
+      const rawOriginalTotal = isLaser
+        ? 0
+        : valorOriginal != null && !isNaN(Number(valorOriginal)) && Number(valorOriginal) > 0
           ? Number(valorOriginal)
           : valor != null && !isNaN(Number(valor)) && Number(valor) > 0 && !loyaltyPlanId
             ? Number(valor)
@@ -228,7 +267,7 @@ export const handleUpload = async (req: Request, res: Response): Promise<void> =
       let descuentoFidelizacion = 0
       let puntosRedimidos = 0
 
-      if (loyaltyPlanId && String(loyaltyPlanId).trim() !== '') {
+      if (!isLaser && loyaltyPlanId && String(loyaltyPlanId).trim() !== '') {
         appliedPlan = await LoyaltyPlan.findById(String(loyaltyPlanId).trim())
         if (!appliedPlan) {
           res.status(400).json({ message: 'El plan de fidelización seleccionado no existe' })
@@ -299,18 +338,20 @@ export const handleUpload = async (req: Request, res: Response): Promise<void> =
       }
 
       // Factura electrónica: IVA 19% sobre el valor total (valor queda sin IVA)
-      const conFactura = facturaElectronica === 'true' || facturaElectronica === true
+      const conFactura = isLaser
+        ? false
+        : facturaElectronica === 'true' || facturaElectronica === true
       const iva = conFactura ? Math.round(total * 0.19) : 0
       const valorConIva = total + iva
 
       // 2. Create File Record
       const newFile = new File({
         nombre: fileData.originalname, // Using filename as File Name
-        ubicacion: fileData.filename,
+        ubicacion: fileData.ubicacion,
         fecha: dateBogota,
         tamanio: fileData.size.toString(),
         cliente: client._id,
-        copias: copias ? parseInt(copias, 10) : 1,
+        copias: isLaser ? 1 : copias ? parseInt(copias, 10) : 1,
         impresora: maquina,
         observaciones: observaciones,
         metros: parsedMeters,
@@ -324,7 +365,7 @@ export const handleUpload = async (req: Request, res: Response): Promise<void> =
         valorMontaje: parsedValorMontaje,
         status: 'En proceso',
         code: code,
-        basePrice: basePrice,
+        basePrice: isLaser ? 0 : basePrice,
         puntosOtorgados: puntosOtorgados,
         planRedimido: appliedPlan ? appliedPlan._id : undefined,
         nombrePlanRedimido: appliedPlan ? appliedPlan.nombre : undefined,

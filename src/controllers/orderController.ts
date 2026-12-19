@@ -4,6 +4,7 @@ import path from 'path'
 import fs from 'fs'
 import Client from '../models/Client'
 import Order, { IOrder } from '../models/Order'
+import { getUploadFilePath, getUploadRelativePath } from '../config/uploads'
 
 const LOCKED_MESSAGE = 'El pedido está bloqueado y no admite cambios ni anotaciones.'
 
@@ -30,16 +31,22 @@ export const createOrder = async (req: Request, res: Response): Promise<void> =>
   bb.on('file', (name, file, info) => {
     const { filename } = info
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9)
-    const saveName = uniqueSuffix + '-' + filename
-    const saveTo = path.join('uploads/', saveName)
+    const safeFilename = path.basename(filename)
+    const saveName = uniqueSuffix + '-' + safeFilename
+    const saveTo = getUploadFilePath('orders', saveName)
+    const relativePath = getUploadRelativePath('orders', saveName)
 
     filesData[name] = {
       originalname: filename,
       filename: saveName,
-      path: saveName,
+      path: relativePath,
+      fullPath: saveTo,
     }
 
     const writeStream = fs.createWriteStream(saveTo)
+    writeStream.on('error', (err) => {
+      console.error('Error writing order file:', err)
+    })
     file.pipe(writeStream)
   })
 
@@ -120,7 +127,7 @@ export const createOrder = async (req: Request, res: Response): Promise<void> =>
         let referenciaArchivo = ''
         const fileField = `referencia_${prod.id}`
         if (filesData[fileField]) {
-          referenciaArchivo = filesData[fileField].filename
+          referenciaArchivo = filesData[fileField].path
         }
 
         return {
@@ -381,15 +388,22 @@ export const updateProductImage = async (req: Request, res: Response): Promise<v
   bb.on('file', (name, file, info) => {
     const { filename } = info
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9)
-    const saveName = uniqueSuffix + '-' + filename
-    const saveTo = path.join('uploads/', saveName)
+    const safeFilename = path.basename(filename)
+    const saveName = uniqueSuffix + '-' + safeFilename
+    const saveTo = getUploadFilePath('orders', saveName)
+    const relativePath = getUploadRelativePath('orders', saveName)
 
     filesData = {
       filename: saveName,
       originalname: filename,
+      path: relativePath,
+      fullPath: saveTo,
     }
 
     const writeStream = fs.createWriteStream(saveTo)
+    writeStream.on('error', (err) => {
+      console.error('Error writing order product image:', err)
+    })
     file.pipe(writeStream)
   })
 
@@ -402,25 +416,27 @@ export const updateProductImage = async (req: Request, res: Response): Promise<v
     try {
       const order = await Order.findById(id)
       if (!order) {
+        fs.unlink(filesData.fullPath, () => {})
         res.status(404).json({ message: 'Order not found' })
         return
       }
 
       if (order.bloqueado) {
-        fs.unlink(path.join('uploads/', filesData.filename), () => {})
+        fs.unlink(filesData.fullPath, () => {})
         res.status(423).json({ message: LOCKED_MESSAGE })
         return
       }
 
       const product = order.productos.find((p) => p.id === productId)
       if (!product) {
+        fs.unlink(filesData.fullPath, () => {})
         res.status(404).json({ message: 'Product not found in order' })
         return
       }
 
       const oldImage = product.tieneReferencia
 
-      product.referenciaArchivo = filesData.filename
+      product.referenciaArchivo = filesData.path
       product.tieneReferencia = true
 
       order.markModified('productos')

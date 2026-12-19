@@ -1,8 +1,8 @@
 import 'dotenv/config'
 import express, { Express, Request, Response } from 'express'
 import cors from 'cors'
-import fs from 'fs'
 import connectDB from './config/database'
+import { UPLOAD_DIRS, ensureUploadDirectories } from './config/uploads'
 import clientRoutes from './routes/clientRoutes'
 import uploadRoutes from './routes/uploadRoutes'
 import dashboardRoutes from './routes/dashboardRoutes'
@@ -13,6 +13,14 @@ import { initSocket } from './socket/socket'
 
 const app: Express = express()
 const PORT: number | string = process.env.PORT || 3000
+
+// Validate upload directories exist and have required permissions before starting
+try {
+  ensureUploadDirectories()
+} catch (error) {
+  console.error('Error al validar las carpetas de carga:', error instanceof Error ? error.message : error)
+  process.exit(1)
+}
 
 // Connect to Database
 connectDB()
@@ -28,17 +36,12 @@ app.use('/', uploadRoutes)
 app.use('/', dashboardRoutes)
 app.use('/', orderRoutes)
 app.use('/', loyaltyPlanRoutes)
-app.use('/uploads', express.static('uploads'))
+app.use('/uploads', express.static(UPLOAD_DIRS.root))
 
 // Basic health check
 app.get('/', (req: Request, res: Response) => {
   res.send('API is running')
 })
-
-// Create uploads directory if it doesn't exist
-if (!fs.existsSync('uploads')) {
-  fs.mkdirSync('uploads')
-}
 
 const server = http.createServer(app)
 initSocket(server)
