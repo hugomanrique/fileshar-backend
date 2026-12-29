@@ -2,6 +2,7 @@ import mongoose, { Document, Schema } from 'mongoose'
 import { IClient } from './Client'
 import { IFile } from './File'
 import { ILoyaltyPlan } from './LoyaltyPlan'
+import { actorSnapshotSchema, IActorSnapshot } from './Actor'
 
 export interface ILoyaltyRedemption extends Document {
   cliente: IClient['_id']
@@ -14,6 +15,7 @@ export interface ILoyaltyRedemption extends Document {
   valorFinalTrabajo: number
   fecha: Date
   status: 'Activo' | 'Revertido'
+  registradoPor?: IActorSnapshot
 }
 
 const loyaltyRedemptionSchema: Schema = new Schema(
@@ -28,6 +30,7 @@ const loyaltyRedemptionSchema: Schema = new Schema(
     valorFinalTrabajo: { type: Number, required: true },
     fecha: { type: Date, required: true, index: true },
     status: { type: String, enum: ['Activo', 'Revertido'], default: 'Activo' },
+    registradoPor: { type: actorSnapshotSchema },
   },
   { timestamps: true },
 )

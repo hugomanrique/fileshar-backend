@@ -8,6 +8,8 @@ import path from 'path'
 import fs from 'fs'
 import { getIO } from '../socket/socket'
 import { getUploadFilePath, getUploadRelativePath, UploadFolder } from '../config/uploads'
+import { toActorSnapshot, userHasPermission } from '../middleware/auth'
+import { PERMISSIONS } from '../config/permissions'
 
 interface UploadBody {
   cliente: string
@@ -344,6 +346,8 @@ export const handleUpload = async (req: Request, res: Response): Promise<void> =
       const iva = conFactura ? Math.round(total * 0.19) : 0
       const valorConIva = total + iva
 
+      const actor = toActorSnapshot(req.user)
+
       // 2. Create File Record
       const newFile = new File({
         nombre: fileData.originalname, // Using filename as File Name
@@ -372,6 +376,8 @@ export const handleUpload = async (req: Request, res: Response): Promise<void> =
         puntosRedimidos: puntosRedimidos,
         descuentoFidelizacion: descuentoFidelizacion,
         tuvoDescuento: Boolean(appliedPlan && descuentoFidelizacion > 0),
+        creadoPor: actor,
+        actualizadoPor: actor,
       })
 
       await newFile.save()
@@ -391,6 +397,7 @@ export const handleUpload = async (req: Request, res: Response): Promise<void> =
           valorFinalTrabajo: total,
           fecha: dateBogota,
           status: 'Activo',
+          registradoPor: actor,
         })
         await redemption.save()
       } else if (puntosOtorgados > 0) {
@@ -493,16 +500,54 @@ export const updateFile = async (req: Request, res: Response): Promise<void> => 
   try {
     const { id } = req.params
     const { estado, metodoPago, seRealizoMontaje, valorMontaje } = req.body
+
+    const wantsStatusUpdate = estado !== undefined
+    const wantsPaymentOrMontajeUpdate =
+      metodoPago !== undefined || seRealizoMontaje !== undefined || valorMontaje !== undefined
+
+    if (wantsStatusUpdate && !userHasPermission(req.user, PERMISSIONS.FILES_UPDATE_STATUS)) {
+      res.status(403).json({ message: 'No tienes permiso para cambiar el estado de impresión.' })
+      return
+    }
+
+    if (
+      wantsPaymentOrMontajeUpdate &&
+      !userHasPermission(req.user, PERMISSIONS.FILES_UPDATE_PAYMENT)
+    ) {
+      res.status(403).json({ message: 'No tienes permiso para modificar pagos o montaje.' })
+      return
+    }
+
+    const actor = toActorSnapshot(req.user)
     const updateData: any = {}
     if (estado !== undefined) updateData.status = estado
     if (metodoPago !== undefined) updateData.metodoPago = metodoPago
     if (seRealizoMontaje !== undefined) updateData.seRealizoMontaje = seRealizoMontaje
     if (valorMontaje !== undefined) updateData.valorMontaje = valorMontaje
+    if (actor) updateData.actualizadoPor = actor
 
     const existingFile = await File.findById(id)
     if (!existingFile) {
       res.status(404).json({ message: 'File not found' })
       return
+    }
+
+    const changeEntries: any[] = []
+    if (estado !== undefined && estado !== existingFile.status) {
+      changeEntries.push({
+        accion: 'estado',
+        detalle: `${existingFile.status || 'Sin estado'} → ${estado}`,
+        usuario: actor,
+        fecha: new Date(),
+      })
+    }
+    if (metodoPago !== undefined && metodoPago !== existingFile.metodoPago) {
+      changeEntries.push({
+        accion: 'metodoPago',
+        detalle: `${existingFile.metodoPago || 'Sin pago'} → ${metodoPago}`,
+        usuario: actor,
+        fecha: new Date(),
+      })
     }
 
     if (estado !== undefined && estado !== existingFile.status) {
@@ -577,7 +622,12 @@ export const updateFile = async (req: Request, res: Response): Promise<void> => 
       }
     }
 
-    const updatedFile = await File.findByIdAndUpdate(id, updateData, { new: true }).populate('cliente')
+    const mongoUpdate: any = { $set: updateData }
+    if (changeEntries.length > 0) {
+      mongoUpdate.$push = { historialCambios: { $each: changeEntries } }
+    }
+
+    const updatedFile = await File.findByIdAndUpdate(id, mongoUpdate, { new: true }).populate('cliente')
 
     if (estado !== undefined && estado !== existingFile.status) {
       getIO().emit('files:updated', {

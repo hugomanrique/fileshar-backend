@@ -2,7 +2,10 @@ import 'dotenv/config'
 import express, { Express, Request, Response } from 'express'
 import cors from 'cors'
 import connectDB from './config/database'
+import { seedAuthDefaults } from './config/seedAuth'
 import { UPLOAD_DIRS, ensureUploadDirectories } from './config/uploads'
+import authRoutes from './routes/authRoutes'
+import userRoutes from './routes/userRoutes'
 import clientRoutes from './routes/clientRoutes'
 import uploadRoutes from './routes/uploadRoutes'
 import dashboardRoutes from './routes/dashboardRoutes'
@@ -18,12 +21,17 @@ const PORT: number | string = process.env.PORT || 3000
 try {
   ensureUploadDirectories()
 } catch (error) {
-  console.error('Error al validar las carpetas de carga:', error instanceof Error ? error.message : error)
+  console.error(
+    'Error al validar las carpetas de carga:',
+    error instanceof Error ? error.message : error,
+  )
   process.exit(1)
 }
 
-// Connect to Database
-connectDB()
+// Connect to Database and seed initial roles/admin
+connectDB().then(() => {
+  seedAuthDefaults()
+})
 
 // Middleware
 app.use(cors())
@@ -31,6 +39,8 @@ app.use(express.json({ limit: '5gb' }))
 app.use(express.urlencoded({ extended: true, limit: '5gb' }))
 
 // Routes
+app.use('/', authRoutes)
+app.use('/', userRoutes)
 app.use('/', clientRoutes)
 app.use('/', uploadRoutes)
 app.use('/', dashboardRoutes)
@@ -39,7 +49,7 @@ app.use('/', loyaltyPlanRoutes)
 app.use('/uploads', express.static(UPLOAD_DIRS.root))
 
 // Basic health check
-app.get('/', (req: Request, res: Response) => {
+app.get('/', (_req: Request, res: Response) => {
   res.send('API is running')
 })
 

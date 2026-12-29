@@ -1,5 +1,13 @@
 ﻿import mongoose, { Document, Schema } from 'mongoose'
 import { IClient } from './Client'
+import { actorSnapshotSchema, IActorSnapshot } from './Actor'
+
+export interface IFileChangeLog {
+  accion: string
+  detalle?: string
+  usuario?: IActorSnapshot
+  fecha: Date
+}
 
 export interface IFile extends Document {
   nombre: string
@@ -29,6 +37,9 @@ export interface IFile extends Document {
   facturaElectronica?: boolean
   iva?: number
   valorConIva?: number
+  creadoPor?: IActorSnapshot
+  actualizadoPor?: IActorSnapshot
+  historialCambios?: IFileChangeLog[]
 }
 
 const fileSchema: Schema = new Schema({
@@ -59,6 +70,16 @@ const fileSchema: Schema = new Schema({
   facturaElectronica: { type: Boolean, default: false },
   iva: { type: Number, default: 0 },
   valorConIva: { type: Number },
+  creadoPor: { type: actorSnapshotSchema },
+  actualizadoPor: { type: actorSnapshotSchema },
+  historialCambios: [
+    {
+      accion: { type: String },
+      detalle: { type: String },
+      usuario: { type: actorSnapshotSchema },
+      fecha: { type: Date, default: Date.now },
+    },
+  ],
 })
 
 export default mongoose.model<IFile>('File', fileSchema)

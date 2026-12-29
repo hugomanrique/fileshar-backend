@@ -4,6 +4,8 @@ import Order from '../models/Order'
 import File from '../models/File'
 import LoyaltyRedemption from '../models/LoyaltyRedemption'
 import { ParsedQs } from 'qs'
+import { userHasPermission } from '../middleware/auth'
+import { PERMISSIONS } from '../config/permissions'
 
 function escapeRegex(text: string) {
   return text.replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&')
@@ -23,8 +25,12 @@ export const searchClients = async (req: Request, res: Response): Promise<void> 
   const telefono = getQueryParamAsString(req.query.telefono)
   const identificacion = getQueryParamAsString(req.query.identificacion)
 
-  // Validación: al menos uno requerido
+  // Listado completo de clientes requiere permiso explícito de directorio de clientes
   if (!nombre && !telefono && !identificacion) {
+    if (!userHasPermission(req.user, PERMISSIONS.CLIENTS_VIEW)) {
+      res.status(403).json({ message: 'No tienes permiso para ver el directorio completo de clientes.' })
+      return
+    }
     const clients = await Client.find()
     res.status(200).json(clients)
     return

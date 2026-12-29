@@ -2,6 +2,7 @@ import { Request, Response } from 'express'
 import LoyaltyPlan from '../models/LoyaltyPlan'
 import LoyaltyRedemption from '../models/LoyaltyRedemption'
 import Client from '../models/Client'
+import { toActorSnapshot } from '../middleware/auth'
 
 export const getLoyaltyPlans = async (_req: Request, res: Response): Promise<void> => {
   try {
@@ -200,6 +201,7 @@ export const redeemLoyaltyPlan = async (req: Request, res: Response): Promise<vo
       valorFinalTrabajo: plan.valor,
       fecha: dateBogota,
       status: 'Activo',
+      registradoPor: toActorSnapshot(req.user),
     })
     await redemption.save()
 

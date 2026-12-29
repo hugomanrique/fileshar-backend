@@ -1,5 +1,6 @@
 import mongoose, { Document, Schema } from 'mongoose'
 import { IClient } from './Client'
+import { actorSnapshotSchema, IActorSnapshot } from './Actor'
 
 export interface IProduct {
   id: string
@@ -34,12 +35,15 @@ export interface IOrder extends Document {
     texto: string
     importancia: 'Verde' | 'Amarillo' | 'Naranja' | 'Rojo'
     fecha: Date
+    autor?: IActorSnapshot
   }[]
   fecha: Date
   status: string
   velocidad: 'Rápido' | 'Medio' | 'Lento'
   bloqueado: boolean
   fechaBloqueo?: Date
+  creadoPor?: IActorSnapshot
+  bloqueadoPor?: IActorSnapshot
 }
 
 const productSchema = new Schema({
@@ -85,6 +89,7 @@ const orderSchema = new Schema(
           default: 'Verde',
         },
         fecha: { type: Date, default: Date.now },
+        autor: { type: actorSnapshotSchema },
       },
     ],
     fecha: { type: Date, default: Date.now },
@@ -96,6 +101,8 @@ const orderSchema = new Schema(
     },
     bloqueado: { type: Boolean, default: false },
     fechaBloqueo: { type: Date },
+    creadoPor: { type: actorSnapshotSchema },
+    bloqueadoPor: { type: actorSnapshotSchema },
   },
   { timestamps: true }
 )

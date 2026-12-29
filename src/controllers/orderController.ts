@@ -5,8 +5,28 @@ import fs from 'fs'
 import Client from '../models/Client'
 import Order, { IOrder } from '../models/Order'
 import { getUploadFilePath, getUploadRelativePath } from '../config/uploads'
+import { toActorSnapshot } from '../middleware/auth'
 
 const LOCKED_MESSAGE = 'El pedido está bloqueado y no admite cambios ni anotaciones.'
+
+const MIME_TO_EXT: Record<string, string> = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/jpg': '.jpg',
+  'image/webp': '.webp',
+}
+
+const buildSafeUploadFilename = (filename: string | undefined, mimeType: string | undefined): string => {
+  const base = path.basename((filename || '').trim())
+  const extFromMime = mimeType ? MIME_TO_EXT[mimeType.toLowerCase()] || '' : ''
+  if (!base) {
+    return `referencia${extFromMime || '.png'}`
+  }
+  if (!path.extname(base) && extFromMime) {
+    return `${base}${extFromMime}`
+  }
+  return base
+}
 
 // Responde 423 (Locked) si el pedido está bloqueado. Devuelve true si se rechazó.
 const rejectIfLocked = (order: IOrder, res: Response): boolean => {
@@ -29,15 +49,15 @@ export const createOrder = async (req: Request, res: Response): Promise<void> =>
   const filesData: any = {}
 
   bb.on('file', (name, file, info) => {
-    const { filename } = info
+    const { filename, mimeType } = info
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9)
-    const safeFilename = path.basename(filename)
+    const safeFilename = buildSafeUploadFilename(filename, mimeType)
     const saveName = uniqueSuffix + '-' + safeFilename
     const saveTo = getUploadFilePath('orders', saveName)
     const relativePath = getUploadRelativePath('orders', saveName)
 
     filesData[name] = {
-      originalname: filename,
+      originalname: safeFilename,
       filename: saveName,
       path: relativePath,
       fullPath: saveTo,
@@ -154,6 +174,7 @@ export const createOrder = async (req: Request, res: Response): Promise<void> =>
         status: 'Pendiente',
         fecha: dateBogota,
         velocidad: velocidadVal,
+        creadoPor: toActorSnapshot(req.user),
       })
 
       await newOrder.save()
@@ -219,6 +240,7 @@ export const addOrderComment = async (req: Request, res: Response): Promise<void
       texto,
       importancia: importancia || 'Verde',
       fecha: new Date(),
+      autor: toActorSnapshot(req.user),
     })
 
     await order.save()
@@ -269,6 +291,7 @@ export const updateProductTallas = async (req: Request, res: Response): Promise<
       texto: comentarioTexto,
       importancia: 'Amarillo',
       fecha: dateBogota,
+      autor: toActorSnapshot(req.user),
     })
 
     await order.save()
@@ -320,6 +343,7 @@ export const updateProductPersonalizaciones = async (
       texto: comentarioTexto,
       importancia: 'Amarillo',
       fecha: dateBogota,
+      autor: toActorSnapshot(req.user),
     })
 
     await order.save()
@@ -362,6 +386,7 @@ export const updateOrderStatus = async (req: Request, res: Response): Promise<vo
       texto: `El estado de la orden cambió de "${oldStatus}" a "${status}".`,
       importancia: 'Amarillo',
       fecha: dateBogota,
+      autor: toActorSnapshot(req.user),
     })
 
     await order.save()
@@ -386,16 +411,16 @@ export const updateProductImage = async (req: Request, res: Response): Promise<v
   let filesData: any = null
 
   bb.on('file', (name, file, info) => {
-    const { filename } = info
+    const { filename, mimeType } = info
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9)
-    const safeFilename = path.basename(filename)
+    const safeFilename = buildSafeUploadFilename(filename, mimeType)
     const saveName = uniqueSuffix + '-' + safeFilename
     const saveTo = getUploadFilePath('orders', saveName)
     const relativePath = getUploadRelativePath('orders', saveName)
 
     filesData = {
       filename: saveName,
-      originalname: filename,
+      originalname: safeFilename,
       path: relativePath,
       fullPath: saveTo,
     }
@@ -450,6 +475,7 @@ export const updateProductImage = async (req: Request, res: Response): Promise<v
           : `Se agregó una imagen de diseño al producto ${product.tipo}.`,
         importancia: 'Amarillo',
         fecha: dateBogota,
+        autor: toActorSnapshot(req.user),
       })
 
       await order.save()
@@ -497,6 +523,7 @@ export const updateOrderVelocidad = async (req: Request, res: Response): Promise
       texto: `La velocidad de la orden cambió de "${oldVelocidad}" a "${velocidad}".`,
       importancia: 'Amarillo',
       fecha: dateBogota,
+      autor: toActorSnapshot(req.user),
     })
 
     await order.save()
@@ -526,12 +553,15 @@ export const lockOrder = async (req: Request, res: Response): Promise<void> => {
     const bogotaString = new Date().toLocaleString('en-US', { timeZone: 'America/Bogota' })
     const dateBogota = new Date(bogotaString + ' UTC')
 
+    const actor = toActorSnapshot(req.user)
     order.bloqueado = true
     order.fechaBloqueo = dateBogota
+    order.bloqueadoPor = actor
     order.comentarios.push({
       texto: 'El pedido fue bloqueado. Ya no admite cambios ni anotaciones.',
       importancia: 'Rojo',
       fecha: dateBogota,
+      autor: actor,
     })
 
     await order.save()
