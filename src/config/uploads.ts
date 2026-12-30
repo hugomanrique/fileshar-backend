@@ -7,6 +7,7 @@ export const UPLOAD_FOLDERS = {
   files: 'files',
   orders: 'orders',
   laser: 'laser',
+  evidences: 'files/evidences',
 } as const
 
 export type UploadFolder = keyof typeof UPLOAD_FOLDERS
@@ -16,11 +17,13 @@ export const UPLOAD_DIRS = {
   files: path.join(UPLOADS_ROOT, UPLOAD_FOLDERS.files),
   orders: path.join(UPLOADS_ROOT, UPLOAD_FOLDERS.orders),
   laser: path.join(UPLOADS_ROOT, UPLOAD_FOLDERS.laser),
+  evidences: path.join(UPLOADS_ROOT, UPLOAD_FOLDERS.files, 'evidences'),
 } as const
 
 const REQUIRED_UPLOAD_DIRS: ReadonlyArray<{ label: string; dirPath: string }> = [
   { label: 'uploads', dirPath: UPLOAD_DIRS.root },
   { label: 'uploads/files', dirPath: UPLOAD_DIRS.files },
+  { label: 'uploads/files/evidences', dirPath: UPLOAD_DIRS.evidences },
   { label: 'uploads/orders', dirPath: UPLOAD_DIRS.orders },
   { label: 'uploads/laser', dirPath: UPLOAD_DIRS.laser },
 ]

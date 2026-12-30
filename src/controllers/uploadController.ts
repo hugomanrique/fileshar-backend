@@ -10,6 +10,7 @@ import { getIO } from '../socket/socket'
 import { getUploadFilePath, getUploadRelativePath, UploadFolder } from '../config/uploads'
 import { toActorSnapshot, userHasPermission } from '../middleware/auth'
 import { PERMISSIONS } from '../config/permissions'
+import { getImageFileDimensions } from '../utils/imageDimensions'
 
 interface UploadBody {
   cliente: string
@@ -99,6 +100,27 @@ const calculatePrice = (meters: number, maquina: string = '', copies: number): n
   }
 }
 
+const EVIDENCE_MIME_TO_EXT: Record<string, string> = {
+  'image/png': '.png',
+  'image/jpeg': '.jpg',
+  'image/jpg': '.jpg',
+  'image/webp': '.webp',
+}
+
+const MAX_EVIDENCE_BYTES = 10 * 1024 * 1024 // 10 MB
+const MAX_EVIDENCE_DIMENSION = 800 // Max 800px width or height
+
+const safeUnlink = async (filePath?: string): Promise<void> => {
+  if (!filePath) return
+  try {
+    if (fs.existsSync(filePath)) {
+      await fs.promises.unlink(filePath)
+    }
+  } catch (err) {
+    console.error('Error cleaning up uploaded file:', err)
+  }
+}
+
 export const handleUpload = async (req: Request, res: Response): Promise<void> => {
   const bb = busboy({
     headers: req.headers,
@@ -108,11 +130,69 @@ export const handleUpload = async (req: Request, res: Response): Promise<void> =
   })
   const fields: any = {}
   let fileData: any = null
-  let fileWritePromise: Promise<void> | null = null
+  let evidenceData: any = null
+  let evidenceValidationError = ''
+  const fileWritePromises: Promise<void>[] = []
 
   bb.on('file', (name, file, info) => {
     const { filename, mimeType } = info
+    if (!filename) {
+      file.resume()
+      return
+    }
+
     const uniqueSuffix = Date.now() + '-' + Math.round(Math.random() * 1e9)
+
+    if (name === 'evidencia') {
+      const normalizedMime = (mimeType || '').toLowerCase()
+      if (!normalizedMime.startsWith('image/')) {
+        evidenceValidationError = 'La evidencia debe ser una imagen válida (PNG, JPG o WEBP).'
+        file.resume()
+        return
+      }
+
+      const rawExt = path.extname(filename).toLowerCase()
+      const validExts = ['.png', '.jpg', '.jpeg', '.webp']
+      const ext = validExts.includes(rawExt)
+        ? rawExt
+        : EVIDENCE_MIME_TO_EXT[normalizedMime] || '.png'
+      const saveName = `evidencia-${uniqueSuffix}${ext}`
+      const saveTo = getUploadFilePath('evidences', saveName)
+      const relativePath = getUploadRelativePath('evidences', saveName)
+
+      evidenceData = {
+        originalname: filename,
+        filename: saveName,
+        ubicacion: relativePath,
+        fullPath: saveTo,
+        size: 0,
+      }
+
+      const writeStream = fs.createWriteStream(saveTo)
+      const writePromise = new Promise<void>((resolve, reject) => {
+        writeStream.on('finish', resolve)
+        writeStream.on('error', (err) => {
+          console.error('Error writing evidence image:', err)
+          reject(err)
+        })
+      })
+      fileWritePromises.push(writePromise)
+      file.pipe(writeStream)
+
+      file.on('data', (data) => {
+        evidenceData.size += data.length
+        if (evidenceData.size > MAX_EVIDENCE_BYTES && !evidenceValidationError) {
+          evidenceValidationError = 'La imagen de evidencia supera el límite permitido de 10 MB.'
+        }
+      })
+      return
+    }
+
+    if (name !== 'archivo') {
+      file.resume()
+      return
+    }
+
     const saveName = name + '-' + uniqueSuffix + path.extname(filename)
     const targetFolder: UploadFolder = isLaserMachine(fields.maquina) ? 'laser' : 'files'
     const saveTo = getUploadFilePath(targetFolder, saveName)
@@ -128,13 +208,14 @@ export const handleUpload = async (req: Request, res: Response): Promise<void> =
     }
 
     const writeStream = fs.createWriteStream(saveTo)
-    fileWritePromise = new Promise<void>((resolve, reject) => {
+    const writePromise = new Promise<void>((resolve, reject) => {
       writeStream.on('finish', resolve)
       writeStream.on('error', (err) => {
         console.error('Error writing uploaded file:', err)
         reject(err)
       })
     })
+    fileWritePromises.push(writePromise)
     file.pipe(writeStream)
 
     file.on('data', (data) => {
@@ -147,15 +228,57 @@ export const handleUpload = async (req: Request, res: Response): Promise<void> =
   })
 
   bb.on('close', async () => {
+    try {
+      if (fileWritePromises.length > 0) {
+        await Promise.all(fileWritePromises)
+      }
+    } catch (writeErr) {
+      console.error('File stream write error:', writeErr)
+      await safeUnlink(fileData?.fullPath)
+      await safeUnlink(evidenceData?.fullPath)
+      res.status(500).json({ message: 'Error guardando los archivos en el servidor' })
+      return
+    }
+
+    if (evidenceValidationError) {
+      await safeUnlink(fileData?.fullPath)
+      await safeUnlink(evidenceData?.fullPath)
+      res.status(400).json({ message: evidenceValidationError })
+      return
+    }
+
     if (!fileData) {
+      await safeUnlink(evidenceData?.fullPath)
       res.status(400).json({ message: 'No file uploaded' })
       return
     }
 
-    try {
-      if (fileWritePromise) {
-        await fileWritePromise
+    if (evidenceData && evidenceData.size === 0) {
+      await safeUnlink(evidenceData.fullPath)
+      evidenceData = null
+    }
+
+    if (evidenceData) {
+      const dims = await getImageFileDimensions(evidenceData.fullPath)
+      if (!dims) {
+        await safeUnlink(fileData?.fullPath)
+        await safeUnlink(evidenceData.fullPath)
+        res.status(400).json({
+          message: 'No se pudieron validar las dimensiones de la imagen de evidencia (use PNG, JPG o WEBP).',
+        })
+        return
       }
+      if (dims.width > MAX_EVIDENCE_DIMENSION || dims.height > MAX_EVIDENCE_DIMENSION) {
+        await safeUnlink(fileData?.fullPath)
+        await safeUnlink(evidenceData.fullPath)
+        res.status(400).json({
+          message: `La imagen de evidencia (${dims.width}x${dims.height}px) supera el tamaño máximo permitido de ${MAX_EVIDENCE_DIMENSION}px de ancho o alto.`,
+        })
+        return
+      }
+    }
+
+    try {
 
       const {
         cliente,
@@ -352,6 +475,7 @@ export const handleUpload = async (req: Request, res: Response): Promise<void> =
       const newFile = new File({
         nombre: fileData.originalname, // Using filename as File Name
         ubicacion: fileData.ubicacion,
+        evidencia: evidenceData ? evidenceData.ubicacion : undefined,
         fecha: dateBogota,
         tamanio: fileData.size.toString(),
         cliente: client._id,

@@ -12,6 +12,7 @@ export interface IFileChangeLog {
 export interface IFile extends Document {
   nombre: string
   ubicacion: string // Stored filename on disk
+  evidencia?: string // Optional screenshot/evidence relative path under uploads/
   fecha: Date
   status: string
   tamanio: string // stored as string to keep units if needed, or number bytes
@@ -45,6 +46,7 @@ export interface IFile extends Document {
 const fileSchema: Schema = new Schema({
   nombre: { type: String, required: true },
   ubicacion: { type: String, required: true },
+  evidencia: { type: String },
   fecha: { type: Date },
   status: { type: String, default: 'pending' },
   tamanio: { type: String },
